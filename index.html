@@ -1284,6 +1284,8 @@ function teamTagTypeAggregate(t){
   });
 }
 // 区分プレフィックス（自チームは無印、相手は「相手」、なしは「？」を付けない）
+// 名前がすでに「相手」で始まるときは重ねない
+function sideName(side,name){ return (side==="opp"&&String(name||"").indexOf("相手")===0)?name:sideLabel(side)+name; }
 function sideLabel(side){
   if(side==="opp")return "相手 ";
   return ""; // own と none は無印
@@ -1310,7 +1312,7 @@ function renderOverview(){
   if(agg.length===0){stat.innerHTML='<div style="color:var(--txt-dim);font-size:12.5px">タグがありません</div>';}
   agg.forEach(a=>{
     const chip=document.createElement("div");chip.className="sum-chip";
-    chip.innerHTML='<span class="dot" style="background:'+a.color+'"></span>'+escapeHtml(sideLabel(a.side)+a.name)+' <b>'+a.count+'</b>';
+    chip.innerHTML='<span class="dot" style="background:'+a.color+'"></span>'+escapeHtml(sideName(a.side,a.name))+' <b>'+a.count+'</b>';
     stat.appendChild(chip);
   });
   // 集計サイド（選手別）
@@ -1366,15 +1368,19 @@ function renderOverview(){
     gfbox.appendChild(mt);
   }
   // フィルタ（種類名＋区分）絞り込み専用
+  // 試合を選んでいるときは、その試合に登録されているタグだけを並べる
+  const typeChoices=ovTypeChoices(t,agg);
+  if(ovFilter!==null && !typeChoices.some(a=>a.name===ovFilter.name&&a.side===ovFilter.side)) ovFilter=null;
   const fbox=document.getElementById("ovFilters");fbox.innerHTML="";
   const all=document.createElement("button");all.className="filter-chip"+(ovFilter===null?" active":"");
   all.textContent="種類：すべて";
   all.onclick=()=>{ovFilter=null;renderOverview();};
   fbox.appendChild(all);
-  agg.forEach(a=>{
+  typeChoices.forEach(a=>{
     const isActive=(ovFilter!==null && ovFilter.name===a.name && ovFilter.side===a.side);
     const c=document.createElement("button");c.className="filter-chip"+(isActive?" active":"");
-    c.innerHTML='<span class="dot" style="background:'+a.color+'"></span>'+escapeHtml(sideLabel(a.side)+a.name);
+    c.innerHTML='<span class="dot" style="background:'+a.color+'"></span>'+escapeHtml(sideName(a.side,a.name))+
+      ' <span style="color:var(--txt-dim);font-weight:600;font-size:10.5px;margin-left:2px">'+a.count+'</span>';
     c.onclick=()=>{ovFilter={name:a.name,side:a.side};renderOverview();};
     fbox.appendChild(c);
   });
@@ -1416,6 +1422,26 @@ function ovTagMatches(g,tag,byId){
   if(ovPlayerFilter==="__none__"){ if(tagPlayerIds(tag).length)return false; }
   else if(ovPlayerFilter!==null){ if(!tagPlayerIds(tag).includes(ovPlayerFilter))return false; }
   return true;
+}
+// 種類の絞り込みに出す選択肢。試合を選んでいなければチーム全体、
+// 選んでいればその試合に登録されているタグ（件数0のものも含む）だけ
+function ovTypeChoices(t,agg){
+  if(!ovGameSel.length)return agg;
+  const map=new Map();
+  ovOrderedGames(t).forEach(g=>{
+    const byId={};
+    (g.tagTypes||[]).forEach(ty=>{
+      byId[ty.id]=ty;
+      const side=(ty.side==="opp")?"opp":"own", key=ty.name+"|"+side;
+      if(!map.has(key))map.set(key,{name:ty.name,side,color:ty.color,count:0});
+    });
+    g.tags.forEach(tag=>tagTypeIds(tag).forEach(id=>{
+      const ty=byId[id];if(!ty)return;
+      const e=map.get(ty.name+"|"+((ty.side==="opp")?"opp":"own"));if(e)e.count++;
+    }));
+  });
+  const rank={own:0,opp:1};
+  return [...map.values()].sort((a,b)=>(rank[a.side]-rank[b.side])||(b.count-a.count));
 }
 // 横断ビューで扱う試合の並び：試合を選んでいれば「選んだ順」、すべてなら試合一覧の順
 function ovOrderedGames(t){
@@ -1497,7 +1523,7 @@ function reelTitleText(){
   let parts=[];
   if(ovPlayerFilter==="__none__")parts.push("未割り当て");
   else if(ovPlayerFilter){const p=(t.roster||[]).find(x=>x.id===ovPlayerFilter);if(p)parts.push(playerLabel(p));}
-  if(ovFilter)parts.push(sideLabel(ovFilter.side)+ovFilter.name);
+  if(ovFilter)parts.push(sideName(ovFilter.side,ovFilter.name));
   let head=parts.length?parts.join(" の "):(t?t.name:"");
   // 試合を選んでいるときは試合名を先頭に（2試合まで名前、3試合以上は「N試合」）
   if(ovGameSel.length){
