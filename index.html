@@ -161,6 +161,7 @@
   #ovGameFilters .filter-chip.active{background:var(--accent-2);color:#fff;border-color:var(--accent-2);}
   #ovGameFilters .filter-chip.active span{color:rgba(255,255,255,.8) !important;}
   #ovGameFilters .multi-toggle{align-self:center;}
+  #ovGameFilters .ov-ord{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;border-radius:9px;background:#fff;color:var(--accent-2);font-size:11px;font-weight:900;margin-right:5px;padding:0 4px;}
   #ovGameFilters .multi-toggle.active{background:transparent;color:var(--accent);border-color:var(--accent);}
   .ov-game-group{margin-bottom:20px;}
   .ov-game-title{font-size:13px;font-weight:800;color:var(--accent-2);margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;}
@@ -190,6 +191,14 @@
   .reel-video-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:20px;gap:14px;}
   .reel-player-wrap{position:relative;width:100%;max-width:min(100%,calc((100vh - 200px) * 16 / 9));aspect-ratio:16/9;background:#000;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow);}
   .reel-player-wrap #reelPlayerMount,.reel-player-wrap iframe{width:100%;height:100%;}
+  /* 試合の切り替え中に被せる幕（読み込み中の黒画面や0秒地点のちらつきを隠す） */
+  .reel-veil{position:absolute;inset:0;z-index:3;background:#05070b;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;opacity:0;pointer-events:none;transition:opacity .35s ease;}
+  .reel-veil.show{opacity:1;pointer-events:auto;}
+  .reel-veil .rv-label{font-size:11px;font-weight:800;letter-spacing:1px;color:var(--accent);}
+  .reel-veil .rv-game{font-size:clamp(16px,3.2vw,26px);font-weight:900;color:#fff;line-height:1.3;}
+  .reel-veil .rv-date{font-size:12px;color:var(--txt-dim);font-weight:600;}
+  .reel-veil .rv-clip{font-size:13px;font-weight:700;color:var(--txt);margin-top:4px;}
+  .reel-veil .rv-clip .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle;}
   .reel-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:center;}
   .reel-ctrl{background:var(--panel-2);color:var(--txt);border:1px solid var(--line);cursor:pointer;padding:9px 16px;border-radius:9px;font-size:13px;font-weight:700;transition:.12s;}
   .reel-ctrl:hover{filter:brightness(1.2);border-color:var(--accent-2);}
@@ -821,7 +830,9 @@
   </div>
   <div class="reel-body">
     <div class="reel-video-col">
-      <div class="reel-player-wrap"><div id="reelPlayerMount"></div></div>
+      <div class="reel-player-wrap"><div id="reelPlayerMount"></div>
+        <div class="reel-veil" id="reelVeil"><div class="rv-label" id="rvLabel">次の試合</div><div class="rv-game" id="rvGame"></div><div class="rv-date" id="rvDate"></div><div class="rv-clip" id="rvClip"></div></div>
+      </div>
       <div class="reel-controls">
         <button class="reel-ctrl" id="reelPrev">◀ 前</button>
         <button class="reel-ctrl primary" id="reelPlayPause">⏸ 一時停止</button>
@@ -1337,7 +1348,8 @@ function renderOverview(){
     gs.forEach(g=>{
       const on=ovGameSel.includes(g.id);
       const c=document.createElement("button");c.className="filter-chip"+(on?" active":"");
-      c.innerHTML=(ovGameMulti?(on?"☑ ":"☐ "):"")+escapeHtml(g.name)+' <span style="color:var(--txt-dim);font-weight:600;font-size:10.5px;margin-left:3px">'+g.tags.length+'</span>';
+      const ord=ovGameSel.indexOf(g.id)+1;
+      c.innerHTML=(ovGameMulti?(on?'<b class="ov-ord">'+ord+'</b>':"☐ "):"")+escapeHtml(g.name)+' <span style="color:var(--txt-dim);font-weight:600;font-size:10.5px;margin-left:3px">'+g.tags.length+'</span>';
       c.title=g.date||"";
       c.onclick=()=>{
         if(ovGameMulti){ const k=ovGameSel.indexOf(g.id); if(k>=0)ovGameSel.splice(k,1); else ovGameSel.push(g.id); }
@@ -1405,11 +1417,17 @@ function ovTagMatches(g,tag,byId){
   else if(ovPlayerFilter!==null){ if(!tagPlayerIds(tag).includes(ovPlayerFilter))return false; }
   return true;
 }
+// 横断ビューで扱う試合の並び：試合を選んでいれば「選んだ順」、すべてなら試合一覧の順
+function ovOrderedGames(t){
+  const gs=teamGames(t.id);
+  if(!ovGameSel.length)return gs;
+  return ovGameSel.map(id=>gs.find(g=>g.id===id)).filter(Boolean);
+}
 // 見出し＋その試合のタグ行を正しい入れ子で組み直す
 function rebuildOverviewList(){
   const t=curTeam();if(!t)return;
   const list=document.getElementById("ovList");list.innerHTML="";
-  const gs=teamGames(t.id);
+  const gs=ovOrderedGames(t);
   gs.forEach(g=>{
     const byId={};g.tagTypes.forEach(ty=>byId[ty.id]=ty);
     let tags=g.tags.slice().sort((a,b)=>tagStart(a)-tagStart(b));
@@ -1460,7 +1478,7 @@ function jumpToTag(gameId,start){
 function buildOvQueue(){
   const t=curTeam();if(!t)return [];
   const q=[];
-  teamGames(t.id).forEach(g=>{
+  ovOrderedGames(t).forEach(g=>{
     const byId={};g.tagTypes.forEach(ty=>byId[ty.id]=ty);
     let tags=g.tags.slice().sort((a,b)=>tagStart(a)-tagStart(b));
     tags=tags.filter(tag=>ovTagMatches(g,tag,byId));
@@ -1483,7 +1501,7 @@ function reelTitleText(){
   let head=parts.length?parts.join(" の "):(t?t.name:"");
   // 試合を選んでいるときは試合名を先頭に（2試合まで名前、3試合以上は「N試合」）
   if(ovGameSel.length){
-    const names=teamGames(t.id).filter(g=>ovGameSel.includes(g.id)).map(g=>g.name);
+    const names=ovOrderedGames(t).map(g=>g.name);
     if(names.length) head=(names.length<=2?names.join("・"):names.length+"試合")+" ─ "+head;
   }
   return head+" 集";
@@ -1528,7 +1546,8 @@ function openReel(queue,title,startIndex){
   ensureReelPlayer(()=>reelGoto(si));
 }
 function closeReel(){
-  reel.open=false;
+  reel.open=false;reelSeq++;
+  const v=document.getElementById("reelVeil");if(v)v.classList.remove("show");
   if(reel.watch){clearInterval(reel.watch);reel.watch=null;}
   if(reelPlayerReady()&&reelPlayer.stopVideo)reelPlayer.stopVideo();
   document.getElementById("reelBg").classList.remove("show");
@@ -1557,7 +1576,29 @@ function renderReelList(){
   const cur=box.querySelector(".reel-clip.current");
   if(cur)cur.scrollIntoView({block:"nearest",behavior:"smooth"});
 }
-function reelGoto(i){
+let reelSeq=0;          // 切り替えの世代番号（古い待ち処理を無効にする）
+let reelLoadedVid=null;  // いまプレー集プレーヤーに読み込んでいる動画
+let reelVeilAt=0;        // 幕を出した時刻（短すぎるちらつきを防ぐ）
+function reelCurrentVideoId(){
+  try{ const d=reelPlayer.getVideoData&&reelPlayer.getVideoData(); if(d&&d.video_id)return d.video_id; }catch(e){}
+  return reelLoadedVid;
+}
+function reelVeil(show,c,first){
+  const v=document.getElementById("reelVeil");if(!v)return;
+  if(show){
+    document.getElementById("rvLabel").textContent=first?"プレー集":"次の試合";
+    document.getElementById("rvGame").textContent=c.gameName||"";
+    document.getElementById("rvDate").textContent=c.gameDate||"";
+    const tl=(c.end!==undefined)?fmt(c.start)+"→"+fmt(c.end):fmt(c.start);
+    document.getElementById("rvClip").innerHTML='<span class="dot" style="background:'+c.color+'"></span>'+escapeHtml(c.typeName)+'　'+tl;
+    v.classList.add("show");reelVeilAt=Date.now();
+  }else{
+    // 最低0.7秒は見せてから消す（試合が変わったことが分かるように）
+    const wait=Math.max(0,700-(Date.now()-reelVeilAt));
+    setTimeout(()=>{ if(v.dataset.hold!=="1")v.classList.remove("show"); },wait);
+  }
+}
+function reelGoto(i,opts){
   if(!reel.open)return;
   if(i<0)i=0;
   if(i>=reel.queue.length){ // 最後まで再生し終えた
@@ -1566,27 +1607,62 @@ function reelGoto(i){
     setReelPlayBtn(true);
     return;
   }
+  const auto=!!(opts&&opts.auto);
   reel.i=i;reel.paused=false;
   renderReelList();
   const c=reel.queue[i];
   if(reel.watch){clearInterval(reel.watch);reel.watch=null;}
+  const seq=++reelSeq;
   const lead=2, start=Math.max(0,c.start-lead), endAt=(c.end!==undefined)?c.end:(c.start+5);
   const go=(n)=>{
-    if(!reel.open)return;
-    if(reelPlayerReady()){
+    if(!reel.open||seq!==reelSeq)return;
+    if(!reelPlayerReady()){ if(n<60)setTimeout(()=>go(n+1),100); return; }
+    if(reelLoadedVid&&reelCurrentVideoId()===c.videoId){
+      // 同じ試合：読み込み直さずに位置だけ移動。すぐ続きのプレー（1.5秒以内）なら止めずにそのまま流す
+      const now=reelPlayer.getCurrentTime();
+      // 次のプレーの開始がまだ先で、前置き（2秒）がいまの位置から1.5秒以内に始まるなら巻き戻さず流す
+      const contiguous=auto && c.start>=now-0.5 && start<=now+1.5;
+      if(!contiguous)reelPlayer.seekTo(start,true);
+      reelPlayer.playVideo();
+      reelVeil(false);
+      reelWatch(seq,c,endAt,start,false,false);
+    }else{
+      // 別の試合：幕を下ろして試合名を出し、音を消して読み込む → 再生位置に着いたら幕を上げて音を戻す
+      let wasMuted=false; try{wasMuted=reelPlayer.isMuted();reelPlayer.mute();}catch(e){}
+      reelVeil(true,c,!reelLoadedVid);
+      reelLoadedVid=c.videoId;
       reelPlayer.loadVideoById({videoId:c.videoId,startSeconds:start});
-      setReelPlayBtn(false);
-      reel.watch=setInterval(()=>{
-        if(!reel.open||reel.paused){return;}
-        if(reelPlayerReady()&&reelPlayer.getCurrentTime()>=endAt){
-          clearInterval(reel.watch);reel.watch=null;
-          if(reel.auto)reelGoto(reel.i+1);
-          else { if(reelPlayer.pauseVideo)reelPlayer.pauseVideo(); setReelPlayBtn(true); }
-        }
-      },200);
-    }else if(n<60){setTimeout(()=>go(n+1),100);}
+      reelWatch(seq,c,endAt,start,true,wasMuted);
+    }
+    setReelPlayBtn(false);
   };
   go(0);
+}
+// 区間の終わりを見張る。switching=true のときは、新しい動画が再生位置に着くまで終了判定をしない
+// （読み込み途中は前の動画の再生位置が返ってきて、勝手に次へ飛ぶことがあるため）
+function reelWatch(seq,c,endAt,start,switching,keepMuted){
+  let arrived=!switching; const t0=Date.now();
+  if(reel.watch){clearInterval(reel.watch);}
+  reel.watch=setInterval(()=>{
+    if(!reel.open||seq!==reelSeq){clearInterval(reel.watch);reel.watch=null;return;}
+    if(reel.paused||!reelPlayerReady())return;
+    const now=reelPlayer.getCurrentTime();
+    if(!arrived){
+      const playing=reelPlayer.getPlayerState()===YT.PlayerState.PLAYING;
+      const onVideo=reelCurrentVideoId()===c.videoId;
+      if((playing&&onVideo&&now>=start-0.5&&now<endAt+1) || Date.now()-t0>10000){
+        arrived=true;
+        if(!keepMuted){try{reelPlayer.unMute();}catch(e){}}
+        reelVeil(false);
+      }
+      return;
+    }
+    if(now>=endAt){
+      clearInterval(reel.watch);reel.watch=null;
+      if(reel.auto)reelGoto(reel.i+1,{auto:true});
+      else { if(reelPlayer.pauseVideo)reelPlayer.pauseVideo(); setReelPlayBtn(true); }
+    }
+  },150);
 }
 function reelReplayCurrent(){ reelGoto(reel.i); }
 function reelTogglePlay(){
@@ -1596,11 +1672,7 @@ function reelTogglePlay(){
   else{reelPlayer.playVideo();reel.paused=false;setReelPlayBtn(false);
     // 一時停止中にwatchが止まっていたら貼り直す
     if(!reel.watch){const c=reel.queue[reel.i];const endAt=(c.end!==undefined)?c.end:(c.start+5);
-      reel.watch=setInterval(()=>{
-        if(!reel.open||reel.paused)return;
-        if(reelPlayerReady()&&reelPlayer.getCurrentTime()>=endAt){clearInterval(reel.watch);reel.watch=null;
-          if(reel.auto)reelGoto(reel.i+1);else{if(reelPlayer.pauseVideo)reelPlayer.pauseVideo();setReelPlayBtn(true);}}
-      },200);
+      reelWatch(reelSeq,c,endAt,Math.max(0,c.start-2),false,false);
     }
   }
 }
